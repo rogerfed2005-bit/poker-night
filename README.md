@@ -37,7 +37,12 @@ and a player list to accept/decline seats, make someone host or remove a player.
 - **Always-on hosting:** deploy to Render / Railway / Fly as a Python web service,
   build `pip install -r requirements.txt`, start `python server.py` (it reads `PORT`).
 
-Games live in server memory, so restarting the server ends them.
+Games live in server memory, so restarting the server ends them. To survive that, every browser
+saves a copy of the table (seats, stacks, ledger, settings) in localStorage at the end of each hand.
+After a restart the home page offers **Restore last game**: the server rebuilds the table from that
+copy under the same code (it checks that buy-ins = stacks + buy-outs and seats don't clash), the
+restorer becomes host, and the others rejoin with the same nickname. A hand cut off mid-way is lost,
+so stacks are as they were before it.
 
 ## Rules as implemented
 

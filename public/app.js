@@ -68,27 +68,70 @@ function connect(first) {
       history.replaceState(null, '', '?code=' + m.code);
       show('game');
     } else if (m.type === 'state') {
-      state = m.state; chat = m.chat || []; render();
+      state = m.state; chat = m.chat || []; saveCopy(state); render();
     } else if (m.type === 'kicked') {
       leaveTable(m.message);
     } else if (m.type === 'error') {
       if (/removed you/.test(m.message)) leaveTable(m.message);
       else if (/no longer available|No game with code/.test(m.message) && !state) {
-        saveSession(null); show('home'); $('homeErr').textContent = m.message;
+        const lost = savedCopy();
+        saveSession(null); show('home'); renderRestore();
+        $('homeErr').textContent = lost && session === null && m.message.includes(lost.code)
+          ? `Game ${lost.code} was lost when the server restarted. Tap Restore to bring it back.` : m.message;
       } else if ($('home').classList.contains('hidden')) toast(m.message);
       else $('homeErr').textContent = m.message;
     }
   };
   ws.onclose = () => { if (session) setTimeout(() => connect(), 1500); };
 }
+// ---------- saved copy (survives a server restart) ----------
+// Every browser keeps the table as it was at the last moment between hands.
+// If the server loses the game, anyone can rebuild it from this copy.
+
+const SAVE_KEY = 'poker.saved';
+function saveCopy(s) {
+  if (!s || ['choosing', 'preflop', 'flop', 'turn', 'river', 'declare'].includes(s.phase)) return;
+  const players = s.seats.filter((p) => p.seat !== null || p.history.length).map((p) => ({
+    name: p.name, seat: p.kicked ? null : p.seat, stack: p.chips, history: p.history,
+    kicked: p.kicked, handsWon: p.handsWon, sittingOut: p.sittingOut,
+  }));
+  if (!players.length) return;
+  const copy = { code: s.code, savedAt: Date.now(), handNo: s.handNo, dealerSeat: s.dealerSeat,
+    settings: s.nextSettings || s.settings, players };
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(copy)); } catch {}
+}
+function savedCopy() {
+  try {
+    const c = JSON.parse(localStorage.getItem(SAVE_KEY));
+    return c && Date.now() - c.savedAt < 3 * 86400e3 ? c : null;
+  } catch { return null; }
+}
+function renderRestore() {
+  const c = savedCopy();
+  $('restoreBox').classList.toggle('hidden', !c);
+  if (!c) return;
+  const seated = c.players.filter((p) => p.seat !== null);
+  const when = new Date(c.savedAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  $('restoreInfo').innerHTML = `Last game <b>${esc(c.code)}</b> · ${seated.length} seated · ` +
+    `${c.handNo ? 'after hand #' + c.handNo : 'before the first hand'} · saved ${esc(when)}<br>` +
+    seated.map((p) => `${esc(p.name)} ${p.stack}`).join(' · ');
+}
+function restoreGame() {
+  const c = savedCopy();
+  if (!c) return;
+  if (!confirm(`Bring back game ${c.code} with the stacks and ledger shown? You become the host; everyone else rejoins with the same nickname.`)) return;
+  start('restore', c);
+}
+
 function leaveTable(message) {
   saveSession(null);
   state = null;
-  if (ws) { ws.onclose = null; ws.close(); }
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
   history.replaceState(null, '', '/');
   ['chooser', 'ledger', 'rules', 'drawer', 'sdModal'].forEach((id) => $(id).classList.add('hidden'));
   show('home');
   $('homeErr').textContent = message || '';
+  renderRestore();
 }
 function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
 
@@ -875,19 +918,28 @@ try { nameInput.value = localStorage.getItem('poker.name') || ''; } catch {}
 const urlCode = new URLSearchParams(location.search).get('code');
 if (urlCode) $('joinCode').value = urlCode.toUpperCase();
 
-function start(type) {
+function start(type, snapshot) {
   const name = nameInput.value.trim();
   if (!name) { $('homeErr').textContent = 'Enter your nickname first'; nameInput.focus(); return; }
   try { localStorage.setItem('poker.name', name); } catch {}
   $('homeErr').textContent = '';
-  const msg = type === 'create' ? { type, name } : { type, name, code: $('joinCode').value.trim().toUpperCase() };
+  const msg = type === 'create' ? { type, name } : type === 'restore' ? { type, name, snapshot }
+    : { type, name, code: $('joinCode').value.trim().toUpperCase() };
   if (type === 'join' && !msg.code) { $('homeErr').textContent = 'Enter a game code'; return; }
   saveSession(null);
   if (ws) { ws.onclose = null; ws.close(); }
   connect(msg);
-  ws.addEventListener('close', () => { if (!session && !$('homeErr').textContent) $('homeErr').textContent = 'Could not reach the server'; });
+  const sock = ws;
+  ws.addEventListener('close', () => { if (ws === sock && !session && !$('homeErr').textContent) $('homeErr').textContent = 'Could not reach the server'; });
 }
 $('hostBtn').onclick = () => start('create');
+$('restoreBtn').onclick = restoreGame;
+$('forgetBtn').onclick = () => {
+  if (!confirm('Delete the saved copy of your last game from this device?')) return;
+  try { localStorage.removeItem(SAVE_KEY); } catch {}
+  renderRestore();
+};
+renderRestore();
 $('joinBtn').onclick = () => start('join');
 $('joinCode').onkeydown = (e) => { if (e.key === 'Enter') start('join'); };
 nameInput.onkeydown = (e) => { if (e.key === 'Enter') ($('joinCode').value.trim() ? start('join') : start('create')); };

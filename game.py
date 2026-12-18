@@ -121,6 +121,96 @@ class Game:
         self.note(f'{name} joined')
         return p
 
+    def load_snapshot(self, snap, restorer_name):
+        """Rebuild a table from a copy a player's browser saved, after the server lost the game.
+        Stacks are as they were before any hand that was cut off. Returns the restorer."""
+        if not isinstance(snap, dict) or not isinstance(snap.get('players'), list):
+            raise ValueError('That saved game is damaged')
+        rows = snap['players'][:30]
+        try:
+            restored, total_in, total_out = self._snapshot_players(rows)
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            raise ValueError('That saved game is damaged') from e
+        if not restored or total_in != total_out:
+            raise ValueError("That saved game doesn't add up, so it can't be restored")
+        self._load_rest(snap, restored, restorer_name)
+        return self.find(self.host_id)
+
+    def _snapshot_players(self, rows):
+        names, seats = set(), set()
+        total_in = total_out = 0
+        restored = []
+        for r in rows:
+            name = str(r.get('name', '')).strip()[:16]
+            if not name or name.lower() in names:
+                raise ValueError('That saved game is damaged')
+            names.add(name.lower())
+            history = []
+            hist = r.get('history') or []
+            if not isinstance(hist, list):
+                raise ValueError('bad history')
+            for h in hist[:500]:
+                kind = h.get('kind')
+                if kind not in ('Buy-in', 'Buy-out'):
+                    raise ValueError('That saved game is damaged')
+                history.append({'t': float(h.get('t', 0)), 'kind': kind, 'amount': int(h['amount'])})
+            stack = int(r.get('stack', 0))
+            seat = r.get('seat')
+            seat = None if seat is None else int(seat)
+            if stack < 0 or any(h['amount'] < 0 for h in history):
+                raise ValueError('That saved game is damaged')
+            if seat is not None and (not 0 <= seat < MAX_SEATS or seat in seats):
+                raise ValueError('That saved game is damaged')
+            if seat is not None:
+                seats.add(seat)
+            p = Player(name)
+            p.history = history
+            p.buyins = sum(1 for h in history if h['kind'] == 'Buy-in')
+            p.buyout = sum(h['amount'] for h in history if h['kind'] == 'Buy-out')
+            p.kicked = bool(r.get('kicked'))
+            p.hands_won = max(0, int(r.get('handsWon', 0)))
+            p.sitting_out = bool(r.get('sittingOut'))
+            p.connected = False
+            if seat is None or p.kicked:
+                if stack:   # chips from a cut-off hand for someone who had left: cash them out
+                    p.buyout += stack
+                    p.history.append({'t': time.time(), 'kind': 'Buy-out', 'amount': stack})
+            else:
+                p.seat, p.chips = seat, stack
+            total_in += p.buyin_total
+            total_out += p.chips + p.buyout
+            restored.append(p)
+        return restored, total_in, total_out
+
+    def _load_rest(self, snap, restored, restorer_name):
+        settings = dict(DEFAULT_SETTINGS)
+        try:
+            for k in DEFAULT_SETTINGS:
+                if k in (snap.get('settings') or {}):
+                    settings[k] = type(DEFAULT_SETTINGS[k])(snap['settings'][k])
+        except (TypeError, ValueError):
+            pass
+        if not (1 <= settings['sb'] <= settings['bb'] and settings['stack'] >= settings['bb']
+                and settings['turn'] in TURN_CHOICES and settings['declare'] in DECLARE_CHOICES and settings['ante'] >= 0):
+            settings = dict(DEFAULT_SETTINGS)
+        self.settings = settings
+        self.members = restored
+        try:
+            self.hand_no = max(0, int(snap.get('handNo') or 0))
+        except (TypeError, ValueError):
+            self.hand_no = 0
+        ds = snap.get('dealerSeat')
+        self.dealer_seat = int(ds) if isinstance(ds, int) else -1
+        me = next((p for p in restored if p.name.lower() == restorer_name.strip().lower()), None)
+        if me is None:
+            me = self.add_member(restorer_name.strip()[:16])
+        if me.kicked:
+            raise ValueError('The host removed you from this game')
+        me.connected = True
+        self.host_id = me.id
+        self.note(f'Game restored by {me.name} from a saved copy ({len(restored)} players, stacks as after hand #{self.hand_no})')
+        self.note('Everyone else: open the link and join with the same nickname to get your seat back')
+
     def add_player(self, name):
         """Join and sit straight down in the next free seat (used by tests and bots)."""
         p = self.add_member(name)
@@ -852,6 +942,6 @@ class Game:
             'declareLeft': max(0, self.declare_deadline - (self.paused_at if self.paused else now)) if self.phase == 'declare' else 0,
             'turnLeft': max(0, self.turn_deadline - (self.paused_at if self.paused else now)) if self.turn_deadline and turn_id else 0,
             'settings': self.settings, 'nextSettings': self.next_settings,
-            'maxSeats': MAX_SEATS, 'emotes': EMOTES,
+            'maxSeats': MAX_SEATS, 'emotes': EMOTES, 'dealerSeat': self.dealer_seat,
             'blinds': [self.settings['sb'], self.settings['bb']], 'startingChips': self.settings['stack'],
         }

@@ -1,4 +1,5 @@
 """Run: py test_game.py"""
+import json
 import random
 
 import evaluator as ev
@@ -486,6 +487,71 @@ def check_allin_gets_showdown_pick():
     print('all-in still gets showdown pick ok')
 
 
+def client_copy(g, viewer):
+    """What app.js saveCopy() stores, built from the view a player's browser receives."""
+    s = json.loads(json.dumps(g.view(viewer.id)))
+    return {'code': s['code'], 'handNo': s['handNo'], 'dealerSeat': s['dealerSeat'],
+            'settings': s['nextSettings'] or s['settings'],
+            'players': [{'name': p['name'], 'seat': None if p['kicked'] else p['seat'], 'stack': p['chips'],
+                         'history': p['history'], 'kicked': p['kicked'], 'handsWon': p['handsWon'],
+                         'sittingOut': p['sittingOut']}
+                        for p in s['seats'] if p['seat'] is not None or p['history']]}
+
+
+def check_restore():
+    random.seed(7)
+    g = Game('RST')
+    ps = [g.add_player(c) for c in 'ABCDE']
+    g.update_settings(ps[0], {'sb': 2, 'bb': 5})
+    for _ in range(40):                      # play, rebuy and leave like a real night
+        for p in ps:
+            if p.seat is not None and p.chips == 0 and not p.kicked:
+                g.rebuy(p)
+        assert g.start_hand()
+        g.choose_variant(g.players[g.sb], random.choice(list(VARIANTS)))
+        while g.phase in STREETS:
+            p = g.players[g.to_act]
+            opts = g.legal(p)
+            g.act(p, 'check' if opts['canCheck'] else random.choice(['call', 'call', 'fold']))
+        finish_by_declaring(g)
+    g.cash_out(ps[3])
+    g.kick(ps[0], ps[4])
+    copy = client_copy(g, ps[1])
+    g.start_hand()                               # the server is lost mid-hand: the copy is from before it
+    r = Game(copy['code'])
+    me = r.load_snapshot(copy, 'b')
+    assert me.name == 'B' and r.host_id == me.id and not r.started and r.phase == 'lobby'
+    old = {p.name: p for p in g.members}
+    for p in r.members:
+        o = old[p.name]
+        assert (p.buyin_total, p.buyout, p.buyins, p.kicked) == (o.buyin_total, o.buyout, o.buyins, o.kicked)
+        saved = next(x for x in copy['players'] if x['name'] == p.name)
+        assert (p.seat, p.chips) == ((None, 0) if saved['seat'] is None else (saved['seat'], saved['stack']))
+    assert conserved(r) and r.settings['bb'] == 5 and r.hand_no == 40
+    assert 'B joined' not in ' '.join(r.log)
+    for p in r.members:                          # everyone rejoins with the same nickname
+        p.connected = not p.kicked
+    assert r.start_hand() and r.hand_no == 41
+    # a watcher who wasn't in the copy can restore too, and becomes host
+    r2 = Game('Y'); w = r2.load_snapshot(copy, 'Zed')
+    assert r2.host_id == w.id and w.seat is None and conserved(r2)
+    # a removed player can't use a copy to get back in
+    assert refused(Game('Z').load_snapshot, copy, 'E')
+    # tampered copies are refused: extra chips, a duplicate seat, a duplicate name, nonsense
+    bad = json.loads(json.dumps(copy)); next(x for x in bad['players'] if x['seat'] is not None)['stack'] += 100
+    assert refused(Game('Z').load_snapshot, bad, 'B')
+    bad = json.loads(json.dumps(copy)); seated = [x for x in bad['players'] if x['seat'] is not None]
+    seated[1]['seat'] = seated[0]['seat']
+    assert refused(Game('Z').load_snapshot, bad, 'B')
+    bad = json.loads(json.dumps(copy)); bad['players'].append(dict(bad['players'][0]))
+    assert refused(Game('Z').load_snapshot, bad, 'B')
+    for junk in (None, 5, {}, {'players': 'x'}, {'players': [{'name': 'Q', 'stack': -5, 'history': []}]},
+                 {'players': [7]}, {'players': [{'name': 'Q', 'history': [{'kind': 'Buy-in'}]}]},
+                 {'players': [{'name': 'Q', 'seat': 'x'}]}, {'players': [{'name': 'Q', 'history': 'x'}]}):
+        assert refused(Game('Z').load_snapshot, junk, 'B')
+    print('restore from a saved copy ok')
+
+
 if __name__ == '__main__':
     check_evaluators()
     check_999_split()
@@ -497,5 +563,6 @@ if __name__ == '__main__':
     check_cash_out()
     check_kick()
     check_show_folded()
+    check_restore()
     for seed in range(1, 6):
         play_random_hands(seed=seed)

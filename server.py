@@ -121,7 +121,7 @@ async def ws_handler(request):
             try:
                 data = json.loads(msg.data)
                 t = data.get('type')
-                if t in ('create', 'join', 'resume'):
+                if t in ('create', 'join', 'resume', 'restore'):
                     room, player = attach(data, ws)
                     room.sockets[player.id] = ws
                     player.connected = True
@@ -152,6 +152,20 @@ def attach(data, ws):
         code = new_code()
         room = rooms[code] = Room(code)
         return room, room.game.add_member(name)
+    if data['type'] == 'restore':
+        if not name:
+            raise ValueError('Enter your name')
+        snap = data.get('snapshot')
+        old = str((snap or {}).get('code', '')).strip().upper() if isinstance(snap, dict) else ''
+        if old in rooms:
+            raise ValueError(f'Game {old} is still running: join it with the code instead')
+        if len(json.dumps(snap)) > 200_000:
+            raise ValueError('That saved game is damaged')
+        code = old if len(old) == 5 and old.isalpha() else new_code()
+        room = Room(code)
+        player = room.game.load_snapshot(snap, name)
+        rooms[code] = room
+        return room, player
     code = str(data.get('code', '')).strip().upper()
     room = rooms.get(code)
     if room is None:

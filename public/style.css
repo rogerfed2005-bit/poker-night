@@ -531,3 +531,13 @@ a { color: #8fd3a8; }
   .pre { padding: 9px 2px; font-size: 10px; }
   .dock-msg { font-size: 12px; }
 }
+
+/* restore a game the server lost */
+.restore { margin-top: 14px; padding: 12px 14px; border: 1px solid #2f6b45; border-radius: 10px; background: rgba(46,125,78,.12); text-align: left; }
+.restore-title { font-weight: 800; margin-bottom: 4px; }
+.restore p { margin: 0 0 10px; font-size: 13px; color: #c9d4cc; line-height: 1.45; }
+.restore .row { gap: 8px; }
+.restore .btn { flex: 1; }
+
+.restore .btn.ghost { background: transparent; border: 1px solid #555; color: #ccc; }
+.restore .btn.ghost { flex: 0 0 auto; }

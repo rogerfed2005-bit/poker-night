@@ -25,6 +25,14 @@
       </div>
       <p class="hint">You join as a watcher, then pick an empty seat to play. <a href="#" class="rules-link">Rules</a></p>
       <p id="homeErr" class="err"></p>
+      <div id="restoreBox" class="restore hidden">
+        <div class="restore-title">Server restarted mid-game?</div>
+        <p id="restoreInfo"></p>
+        <div class="row">
+          <button id="restoreBtn" class="btn green">Restore last game</button>
+          <button id="forgetBtn" class="btn ghost">Forget</button>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -233,7 +241,8 @@
             <li><b>Buy in</b> (Options) adds another stack <b>whenever you like, except in the middle of a hand you were dealt into</b> — wait until the hand ends. If you're out of chips or away, you can buy in any time.</li>
             <li><b>Leave seat</b> cashes out your stack (your buy-out) and makes you a watcher again; sit down again to buy back in. If you're still in a hand, you leave when it ends.</li>
             <li><b>Away</b> keeps your seat but skips you until you press I'm back.</li>
-            <li>The <b>Ledger</b> shows each player's buy-ins, buy-outs, stack and net, with every buy-in and buy-out timed. Download it as a spreadsheet before you finish — it's lost if the server restarts.</li>
+            <li>The <b>Ledger</b> shows each player's buy-ins, buy-outs, stack and net, with every buy-in and buy-out timed. Download it as a spreadsheet before you finish.</li>
+            <li><b>If the server restarts mid-game</b> (the free host does this sometimes), everyone lands on the home page. Your phone kept a copy of the table from the end of the last finished hand: tap <b>Restore last game</b> there. The table comes back with the same code, seats, stacks and ledger, and you become the host. Everyone else opens the link and joins with <b>the same nickname</b> to get their seat back. A hand that was cut off is replayed from scratch — its bets are returned.</li>
             <li>If you lose connection, reopen the link or rejoin with the same nickname. While you're away you're checked or folded when your timer runs out.</li>
           </ul>
         </section>
